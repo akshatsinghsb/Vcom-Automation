@@ -41,7 +41,8 @@ GMAIL_TOKEN     = BASE_DIR / "credentials" / "gmail_token.json"
 LOG_FILE        = BASE_DIR / "run_log.txt"
 
 SPREADSHEET_ID     = "1hCkCa5iW6W3AK8jHua8RW4CeqSxGhqdaUP_5lNScpyc"
-UTM_SOURCE_FILTER  = None   # None = all orders (this GoKwik account is VCOM brand)
+UTM_SOURCE_FILTER  = None        # not used — VCOM orders are identified by UTM Campaign
+UTM_CAMPAIGN_PREFIX = "Vcom_"   # only rows where UTM Campaign starts with this
 
 GMAIL_SCOPES  = ["https://www.googleapis.com/auth/gmail.readonly"]
 SHEETS_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -153,22 +154,21 @@ def process(url: str) -> pd.DataFrame:
     df.columns = df.columns.str.strip()
     log(f"  Total rows in report: {len(df)}")
 
-    if UTM_SOURCE_FILTER is not None:
-        src_col = next(
-            (c for c in df.columns if c.lower().replace(" ", "") == "utmsource"), None
-        )
-        if src_col is None:
-            raise RuntimeError(
-                f"UTM Source column not found. Columns: {list(df.columns)}"
-            )
-        filtered = df[df[src_col].str.strip().str.upper() == UTM_SOURCE_FILTER.upper()].copy()
-        log(f"  Rows after filter '{UTM_SOURCE_FILTER}': {len(filtered)}")
-    else:
-        filtered = df.copy()
-        log(f"  No UTM Source filter - using all {len(filtered)} rows")
+    # Filter by UTM Medium starting with "Vcom_"
+    med_col_raw = next(
+        (c for c in df.columns if c.lower().replace(" ", "").replace("_", "") == "utmmedium"), None
+    )
+    if med_col_raw is None:
+        raise RuntimeError(f"UTM Medium column not found. Columns: {list(df.columns)}")
+
+    filtered = df[
+        df[med_col_raw].astype(str).str.strip().str.lower()
+        .str.startswith(UTM_CAMPAIGN_PREFIX.lower())
+    ].copy()
+    log(f"  Rows where UTM Medium starts with '{UTM_CAMPAIGN_PREFIX}': {len(filtered)}")
 
     if filtered.empty:
-        return pd.DataFrame(columns=["Shopify Order Name", "Grand Total", "UTM Campaign", "Created At"])
+        return pd.DataFrame(columns=["Shopify Order Name", "Grand Total", "UTM Medium", "Created At"])
 
     col_map = {c.lower().replace(" ", "").replace("_", ""): c for c in filtered.columns}
 
@@ -178,13 +178,13 @@ def process(url: str) -> pd.DataFrame:
                 return col_map[k]
         raise RuntimeError(f"Cannot find column for {keys}. Available: {list(df.columns)}")
 
-    order_col = find_col("shopifyordername", "ordernumber", "orderid", "merchantorderid")
-    total_col = find_col("grandtotal", "grand_total", "total")
-    camp_col  = find_col("utmcampaign", "utm_campaign")
-    date_col  = find_col("createdat", "created_at", "orderdate", "date")
+    order_col  = find_col("shopifyordername", "ordernumber", "orderid", "merchantorderid")
+    total_col  = find_col("grandtotal", "grand_total", "total")
+    medium_col = find_col("utmmedium", "utm_medium")
+    date_col   = find_col("createdat", "created_at", "orderdate", "date")
 
-    out = filtered[[order_col, total_col, camp_col, date_col]].copy()
-    out.columns = ["Shopify Order Name", "Grand Total", "UTM Campaign", "Created At"]
+    out = filtered[[order_col, total_col, medium_col, date_col]].copy()
+    out.columns = ["Shopify Order Name", "Grand Total", "UTM Medium", "Created At"]
     out["Created At"] = out["Created At"].apply(normalise_dt)
     return out.reset_index(drop=True)
 
@@ -195,12 +195,20 @@ def get_or_create_sheet(ss, name: str):
     if name in existing:
         return existing[name]
     ws = ss.add_worksheet(title=name, rows=5000, cols=10)
-    ws.update([["Shopify Order Name", "Grand Total", "UTM Campaign", "Created At"]], "A1")
+    ws.update([["Shopify Order Name", "Grand Total", "UTM Medium", "Created At"]], "A1")
     log(f"  Created new sheet '{name}'")
     return ws
 
 
-def append_rows(df: pd.DataFrame):
+def reset_sheet(ss, name: str):
+    existing = {ws.title: ws for ws in ss.worksheets()}
+    if name in existing:
+        existing[name].clear()
+        existing[name].update([["Shopify Order Name", "Grand Total", "UTM Campaign", "Created At"]], "A1")
+        log(f"  Reset sheet '{name}'")
+
+
+def append_rows(df: pd.DataFrame, reset: bool = False):
     creds = SACredentials.from_service_account_file(str(SERVICE_ACCOUNT), scopes=SHEETS_SCOPES)
     gc = gspread.authorize(creds)
     ss = gc.open_by_key(SPREADSHEET_ID)
@@ -208,6 +216,10 @@ def append_rows(df: pd.DataFrame):
     df["_sheet"] = df["Created At"].apply(
         lambda v: sheet_name_for_date(parse_dt(v)) if parse_dt(v) else "Unknown"
     )
+
+    if reset:
+        for sname in df["_sheet"].unique():
+            reset_sheet(ss, sname)
 
     for sname, group in df.groupby("_sheet"):
         ws = get_or_create_sheet(ss, sname)
@@ -234,7 +246,7 @@ def append_rows(df: pd.DataFrame):
                 new_rows.append([
                     clean(r["Shopify Order Name"]),
                     clean(r["Grand Total"]),
-                    clean(r["UTM Campaign"]),
+                    clean(r["UTM Medium"]),
                     clean(r["Created At"]),
                 ])
                 existing_ids.add(oid)
@@ -251,8 +263,9 @@ def append_rows(df: pd.DataFrame):
 # ── Entry point ───────────────────────────────────────────────────────────────
 def main():
     backfill = "--backfill" in sys.argv
+    reset    = "--reset"    in sys.argv
     log("=" * 55)
-    log(f"VCOM automation started{'  [BACKFILL]' if backfill else ''}")
+    log(f"VCOM automation started{'  [BACKFILL]' if backfill else ''}{'  [RESET]' if reset else ''}")
 
     svc = gmail_service()
     msgs = get_report_messages(svc, max_results=30 if backfill else 1)
@@ -279,7 +292,7 @@ def main():
         combined = pd.concat(all_frames, ignore_index=True)
         combined = combined.drop_duplicates(subset=["Shopify Order Name"])
         log(f"Total unique rows to write: {len(combined)}")
-        append_rows(combined)
+        append_rows(combined, reset=reset)
 
     log("Done.")
     log("=" * 55)
