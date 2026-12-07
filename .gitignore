@@ -1,0 +1,22 @@
+# Credentials — never commit these
+credentials/service_account.json
+credentials/gmail_oauth.json
+credentials/gmail_token.json
+credentials/
+
+# Runtime output
+run_log.txt
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+env/
+*.egg-info/
+
+# Windows
+Thumbs.db
+desktop.ini
