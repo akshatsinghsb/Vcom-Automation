@@ -254,6 +254,11 @@ def append_rows(df: pd.DataFrame, reset: bool = False):
         if new_rows:
             ws.append_rows(new_rows, value_input_option="USER_ENTERED")
             log(f"  -> '{sname}': appended {len(new_rows)} rows (skipped {len(group) - len(new_rows)} duplicates)")
+            log(f"  Format: Shopify Order Name | Grand Total | UTM Medium | Created At")
+            for row in new_rows[:3]:
+                log(f"    {row[0]} | {row[1]} | {row[2]} | {row[3]}")
+            if len(new_rows) > 3:
+                log(f"    ... and {len(new_rows) - 3} more rows in the same format")
         else:
             log(f"  -> '{sname}': nothing new ({len(group)} already present)")
 

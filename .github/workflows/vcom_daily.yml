@@ -32,6 +32,13 @@ jobs:
       - name: Run automation
         run: python vcom_daily.py
 
-      - name: Show log
+      - name: Verify format and show log
         if: always()
-        run: cat run_log.txt || true
+        run: |
+          echo "=============================="
+          echo "  VCOM Daily Run Log"
+          echo "=============================="
+          cat run_log.txt || true
+          echo ""
+          echo "Expected format in sheet:"
+          echo "  Shopify Order Name | Grand Total | UTM Medium | Created At"
