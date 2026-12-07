@@ -41,7 +41,7 @@ GMAIL_TOKEN     = BASE_DIR / "credentials" / "gmail_token.json"
 LOG_FILE        = BASE_DIR / "run_log.txt"
 
 SPREADSHEET_ID     = "1hCkCa5iW6W3AK8jHua8RW4CeqSxGhqdaUP_5lNScpyc"
-UTM_SOURCE_FILTER  = "VCOM"   # change or set to None for all orders
+UTM_SOURCE_FILTER  = None   # None = all orders (this GoKwik account is VCOM brand)
 
 GMAIL_SCOPES  = ["https://www.googleapis.com/auth/gmail.readonly"]
 SHEETS_SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -219,15 +219,23 @@ def append_rows(df: pd.DataFrame):
                 if row:
                     existing_ids.add(str(row[0]).strip())
 
+        def clean(v):
+            import math
+            if v is None:
+                return ""
+            if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                return ""
+            return v
+
         new_rows = []
         for _, r in group.iterrows():
             oid = str(r["Shopify Order Name"]).strip()
             if oid not in existing_ids:
                 new_rows.append([
-                    r["Shopify Order Name"],
-                    r["Grand Total"],
-                    r["UTM Campaign"],
-                    r["Created At"],
+                    clean(r["Shopify Order Name"]),
+                    clean(r["Grand Total"]),
+                    clean(r["UTM Campaign"]),
+                    clean(r["Created At"]),
                 ])
                 existing_ids.add(oid)
 
@@ -237,7 +245,7 @@ def append_rows(df: pd.DataFrame):
         else:
             log(f"  -> '{sname}': nothing new ({len(group)} already present)")
 
-    df.drop(columns=["_sheet"], inplace=True, errors="ignore")
+    df = df.drop(columns=["_sheet"], errors="ignore")
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -269,7 +277,7 @@ def main():
         log("No matching rows found in any processed email.")
     else:
         combined = pd.concat(all_frames, ignore_index=True)
-        combined.drop_duplicates(subset=["Shopify Order Name"], inplace=True)
+        combined = combined.drop_duplicates(subset=["Shopify Order Name"])
         log(f"Total unique rows to write: {len(combined)}")
         append_rows(combined)
 
